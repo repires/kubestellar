@@ -24,6 +24,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/klog/v2"
 
 	"github.com/kubestellar/kubestellar/api/control/v1alpha1"
@@ -52,6 +54,18 @@ func (c *Controller) updateResolutions(ctx context.Context, objIdentifier util.O
 
 	objMR := obj.(mrObject)
 	objBeingDeleted := isBeingDeleted(obj)
+
+	if objBeingDeleted && isNodePinnedPod(obj) {
+		// No kubelet runs in the WDS, so a node-pinned Pod being deleted
+		// will stay Terminating forever. Force-delete it and drop it
+		// from all resolutions now.
+		grace := int64(0)
+		err := c.dynamicClient.Resource(objIdentifier.GVK.GroupVersion().WithResource(objIdentifier.Resource)).Namespace(objIdentifier.ObjectName.Namespace).Delete(ctx, objIdentifier.ObjectName.Name, metav1.DeleteOptions{GracePeriodSeconds: &grace})
+		if err != nil && !errors.IsNotFound(err) {
+			return fmt.Errorf("failed to force-delete node-pinned pod %s: %w", objIdentifier, err)
+		}
+		return c.removeObjectFromBindingPolicies(ctx, objIdentifier, bindingPolicies)
+	}
 
 	for _, bindingPolicy := range bindingPolicies {
 		if !c.bindingPolicyResolver.ResolutionExists(bindingPolicy.GetName()) {
@@ -188,4 +202,20 @@ func (c *Controller) testObject(ctx context.Context, bindingName string, objIden
 	}
 
 	return matched, mod
+}
+
+// isNodePinnedPod returns true if obj is a Pod with spec.nodeName set (node-pinned).
+// Handles both *corev1.Pod (test listers) and *unstructured.Unstructured (production dynamic listers).
+func isNodePinnedPod(obj runtime.Object) bool {
+	if pod, ok := obj.(*corev1.Pod); ok {
+		return pod.Spec.NodeName != ""
+	}
+	if u, ok := obj.(*unstructured.Unstructured); ok {
+		if u.GetKind() != "Pod" {
+			return false
+		}
+		nodeName, _, _ := unstructured.NestedString(u.Object, "spec", "nodeName")
+		return nodeName != ""
+	}
+	return false
 }
