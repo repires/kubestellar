@@ -171,6 +171,16 @@ Prior to making a new release, there needs to be testing that the
 current Helm chart works with the executable behavior that will
 appear in the new release.  
 
+## Spell Check
+
+To run the pre-commit spell check locally, ensure you have [aspell](https://aspell.net/) and [pre-commit](https://pre-commit.com/) installed:
+
+```bash
+pre-commit install
+pre-commit run --all-files
+```
+
+The hook uses the dictionary at `.github/spellcheck/.wordlist.txt` and ignores fenced code blocks.
 ## Licensing
 
 KubeStellar is [Apache 2.0 licensed](LICENSE) and we accept contributions via GitHub pull requests.

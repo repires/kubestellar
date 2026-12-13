@@ -12,6 +12,7 @@ matrix:
       comments: false
       ignores:
         - code
+        - fenced
         - pre
         - style
         - script
