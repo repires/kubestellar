@@ -1,0 +1,28 @@
+name: "core-chart"
+displayName: "KubeStellar Core Chart"
+description: "A Helm chart for creating a KubeStellar Core deployment on a Kubernetes or OpenShift cluster"
+icon: "https://raw.githubusercontent.com/kubestellar/kubestellar/main/docs/favicons/favicon.ico"
+license: "Apache-2.0"
+install: |-
+  ## Add the repository
+  helm repo add kubestellar oci://ghcr.io/kubestellar/kubestellar
+  
+  ## Install the chart
+  helm install kubestellar-core kubestellar/core-chart
+keywords:
+  - kubernetes
+  - multicluster
+  - edge
+  - hybrid-cloud
+  - cncf
+  - kubestellar
+maintainers:
+  - name: "KubeStellar Maintainers"
+    email: "kubestellar@googlegroups.com"
+links:
+  - name: "GitHub"
+    url: "https://github.com/kubestellar/kubestellar"
+  - name: "Documentation"
+    url: "https://docs.kubestellar.io"
+  - name: "Slack"
+    url: "https://slack.cncf.io/#kubestellar"
