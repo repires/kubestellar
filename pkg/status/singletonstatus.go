@@ -106,22 +106,25 @@ func (c *Controller) handleSingleton(ctx context.Context, wObjID util.ObjectIden
 	var wsON cache.ObjectName
 	var numWS int
 
-	// Get the WEC name
-	var qualifiedWECName string
-	for wecName := range qualifiedWEC {
-		qualifiedWECName = wecName
-		break
-	}
-
 	c.workStatusToObject.ReadInverse().ContGet(wObjID, func(wsONSet sets.Set[cache.ObjectName]) {
+		var qualifiedWS []cache.ObjectName
 		for it := range wsONSet {
-			if it.Namespace == qualifiedWECName {
-				wsON = it
-				numWS++
-				if numWS > 1 {
-					break
-				}
+			if qualifiedWEC.Has(it.Namespace) {
+				qualifiedWS = append(qualifiedWS, it)
 			}
+		}
+		numWS = len(qualifiedWS)
+		if numWS > 0 {
+			wsON = qualifiedWS[0]
+		}
+		// If conflict detected (numWS > 1), collect WEC names for logging
+		if numWS > 1 {
+			wecNames := sets.New[string]()
+			for _, on := range qualifiedWS {
+				wecNames.Insert(on.Namespace)
+			}
+			logger.V(4).Info("Conflict detected: multiple WorkStatus objects reported singleton status for workload object",
+				"object", wObjID, "numWS", numWS, "involvedWECNames", util.K8sSet4Log(wecNames))
 		}
 	})
 
