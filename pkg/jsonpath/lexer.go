@@ -26,11 +26,28 @@ import (
 )
 
 // Query represents a parsed query in a very restricted subset of JSONPath (RFC 9535).
-// The only supported segment functionality is selecting one definite member of a JSON object.
-type Query []string
+// Supported segments select one definite member of a JSON object, or all elements
+// of an array (wildcard).
+type Query []Segment
 
-// ParseQuery parses a very restricted form of JSONPath expression into a Query.
-// This parser only accepts segments of the form `.name` or `[string]`.
+// Segment represents a single segment in a JSONPath query.
+type Segment struct {
+	Kind  SegmentKind
+	Value string // field name for SegmentKindField; empty for SegmentKindWildcard
+}
+
+// SegmentKind represents the kind of a JSONPath segment.
+type SegmentKind int
+
+const (
+	// SegmentKindField selects a named member of a JSON object.
+	SegmentKindField SegmentKind = iota
+	// SegmentKindWildcard selects all elements of a JSON array.
+	SegmentKindWildcard
+)
+
+// ParseQuery parses a restricted form of JSONPath expression into a Query.
+// This parser accepts segments of the form `.name`, `["name"]`, `.*`, or `[*]`.
 // A string must be enclosed with double-quotes (`"`).
 // No whitespace is allowed.
 func ParseQuery(queryS string) (Query, error) {
@@ -93,25 +110,37 @@ func (lxr *Lexer) ScanQuery() (Query, error) {
 			if err := lxr.advance(); err != nil {
 				return query, err
 			}
-			if !isNameFirst(lxr.chr) {
-				return query, fmt.Errorf("syntax error at %d: expected member-name-shorthand, got %q", lxr.chrPos, lxr.chr)
-			}
-			if next, err := lxr.nextIdentifier(); err != nil {
-				return query, err
+			if lxr.chr == '*' {
+				query = append(query, Segment{Kind: SegmentKindWildcard})
+				if err := lxr.advance(); err != nil {
+					return query, err
+				}
+			} else if isNameFirst(lxr.chr) {
+				if next, err := lxr.nextIdentifier(); err != nil {
+					return query, err
+				} else {
+					query = append(query, Segment{Kind: SegmentKindField, Value: next})
+				}
 			} else {
-				query = append(query, next)
+				return query, fmt.Errorf("syntax error at %d: expected member-name-shorthand, got %q", lxr.chrPos, lxr.chr)
 			}
 		} else if lxr.chr == '[' {
 			if err := lxr.advance(); err != nil {
 				return query, err
 			}
-			if lxr.chr != '"' {
-				return query, fmt.Errorf("syntax error at %d: expected open quote, got %q", lxr.chrPos, lxr.chr)
-			}
-			if next, err := lxr.nextString(); err != nil {
-				return query, err
+			if lxr.chr == '*' {
+				query = append(query, Segment{Kind: SegmentKindWildcard})
+				if err := lxr.advance(); err != nil {
+					return query, err
+				}
+			} else if lxr.chr == '"' {
+				if next, err := lxr.nextString(); err != nil {
+					return query, err
+				} else {
+					query = append(query, Segment{Kind: SegmentKindField, Value: next})
+				}
 			} else {
-				query = append(query, next)
+				return query, fmt.Errorf("syntax error at %d: expected open quote or wildcard, got %q", lxr.chrPos, lxr.chr)
 			}
 			if lxr.chr != ']' {
 				return query, fmt.Errorf("syntax error at %d: missing close bracket, got %q", lxr.chrPos, lxr.chr)

@@ -46,6 +46,36 @@ func TestEval(t *testing.T) {
 	}
 }
 
+func TestEvalWildcard(t *testing.T) {
+	// Array document
+	var root RootNode
+	err := json.Unmarshal([]byte(`{"spec":{"metrics":[{"type":"Resource","resource":{"name":"cpu"}},{"type":"Pods"}]}}`), &root.Value)
+	if err != nil {
+		t.Fatalf("parse doc, err=%s", err)
+	}
+	// $.spec.metrics[*].type -> ["Resource","Pods"]
+	actual := GetQuery(&root, "$.spec.metrics[*].type")
+	expected := []JSONValue{"Resource", "Pods"}
+	if !jsonEqualities.DeepEqual(expected, actual) {
+		t.Errorf("wildcard bracket: expected %#v, got %#v", expected, actual)
+	}
+	// $.spec.metrics.*.type -> same via dot wildcard
+	actual = GetQuery(&root, "$.spec.metrics.*.type")
+	if !jsonEqualities.DeepEqual(expected, actual) {
+		t.Errorf("wildcard dot: expected %#v, got %#v", expected, actual)
+	}
+	// Remove test: $.spec.metrics[*].type deletes type key from each map
+	nodes := GetQueryWithYield(&root, "$.spec.metrics[*].type")
+	for _, n := range nodes {
+		n.Remove()
+	}
+	// Verify types removed
+	actual = GetQuery(&root, "$.spec.metrics[*].type")
+	if len(actual) != 0 {
+		t.Errorf("after remove: expected empty, got %#v", actual)
+	}
+}
+
 var jsonEqualities = k8sreflect.Equalities{}
 
 func GetQuery(root Node, pathS string) []JSONValue {
@@ -59,6 +89,18 @@ func GetQuery(root Node, pathS string) []JSONValue {
 		if ok {
 			ans = append(ans, val)
 		}
+	})
+	return ans
+}
+
+func GetQueryWithYield(root Node, pathS string) []Node {
+	query, err := ParseQuery(pathS)
+	if err != nil {
+		panic(err)
+	}
+	var ans []Node
+	QueryValue(query, root, func(node Node) {
+		ans = append(ans, node)
 	})
 	return ans
 }

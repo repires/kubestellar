@@ -75,20 +75,53 @@ func (fn FieldNode) Remove() {
 	delete(fn.Object, fn.Key)
 }
 
+// ArrayItemNode is a Node for one element of a JSON array.
+type ArrayItemNode struct {
+	Array []any
+	Index int
+}
+
+func (an ArrayItemNode) Get() (JSONValue, bool) {
+	if an.Index < 0 || an.Index >= len(an.Array) {
+		return nil, false
+	}
+	return an.Array[an.Index], true
+}
+
+func (an ArrayItemNode) Remove() {
+	if an.Index >= 0 && an.Index < len(an.Array) {
+		an.Array[an.Index] = nil
+	}
+}
+
 // QueryValue applies `query` to `node`, invoking `yield` on each
 // of the nodes that the query produces, in a context where the document
 // root is `root`.
 func QueryValue(query Query, node Node, yield func(Node)) {
-	for _, fieldName := range query {
-		objA, ok := node.Get()
-		if !ok {
-			return
-		}
-		objM, ok := objA.(map[string]any)
-		if !ok {
-			return
-		}
-		node = FieldNode{objM, fieldName}
+	if len(query) == 0 {
+		yield(node)
+		return
 	}
-	yield(node)
+	seg, rest := query[0], query[1:]
+	val, ok := node.Get()
+	if !ok {
+		return
+	}
+	switch seg.Kind {
+	case SegmentKindField:
+		objM, ok := val.(map[string]any)
+		if !ok {
+			return
+		}
+		QueryValue(rest, FieldNode{objM, seg.Value}, yield)
+	case SegmentKindWildcard:
+		// ponytail: wildcard applies to []any only; add map wildcard if a caller needs it.
+		arr, ok := val.([]any)
+		if !ok {
+			return
+		}
+		for i := range arr {
+			QueryValue(rest, ArrayItemNode{arr, i}, yield)
+		}
+	}
 }

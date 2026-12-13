@@ -36,6 +36,7 @@ import (
 	k8snetv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -162,6 +163,38 @@ func (rg *generator) generateObject() mrObjRsc {
 					APIVersion: "apps/v1",
 				},
 				MaxReplicas: 2,
+				Metrics: []k8sautoscalingapiv2.MetricSpec{
+					{
+						Type: k8sautoscalingapiv2.ResourceMetricSourceType,
+						Resource: &k8sautoscalingapiv2.ResourceMetricSource{
+							Name: k8score.ResourceCPU,
+							Target: k8sautoscalingapiv2.MetricTarget{
+								Type:               k8sautoscalingapiv2.UtilizationMetricType,
+								AverageUtilization: func() *int32 { v := int32(50); return &v }(),
+							},
+						},
+					},
+					{
+						Type: k8sautoscalingapiv2.PodsMetricSourceType,
+						Pods: &k8sautoscalingapiv2.PodsMetricSource{
+							Metric: k8sautoscalingapiv2.MetricIdentifier{Name: "http_requests"},
+							Target: k8sautoscalingapiv2.MetricTarget{
+								Type:         k8sautoscalingapiv2.AverageValueMetricType,
+								AverageValue: func() *resource.Quantity { v := resource.MustParse("10"); return &v }(),
+							},
+						},
+					},
+					{
+						Type: k8sautoscalingapiv2.PodsMetricSourceType,
+						Pods: &k8sautoscalingapiv2.PodsMetricSource{
+							Metric: k8sautoscalingapiv2.MetricIdentifier{Name: "memory_usage"},
+							Target: k8sautoscalingapiv2.MetricTarget{
+								Type:         k8sautoscalingapiv2.AverageValueMetricType,
+								AverageValue: func() *resource.Quantity { v := resource.MustParse("100Mi"); return &v }(),
+							},
+						},
+					},
+				},
 			},
 		}, "horizontalpodautoscalers"}
 	}
@@ -312,6 +345,14 @@ func (tt *testTransport) WrapObjects(wrapees []transport.Wrapee, kindToResource 
 			} else if expectRemoval {
 				tt.t.Logf("Saw a removal, obj=%v", key)
 			}
+			if obj.GetKind() == "HorizontalPodAutoscaler" {
+				metrics, _ := cleanedExpectedObjU.Object["spec"].(map[string]any)["metrics"].([]any)
+				for _, m := range metrics {
+					if _, hasType := m.(map[string]any)["type"]; hasType {
+						tt.t.Errorf("Wildcard remove left metric type, obj=%v", key)
+					}
+				}
+			}
 			equal := apiequality.Semantic.DeepEqual(objM, cleanedExpectedObj)
 			if !equal {
 				tt.wrong[key.String()] = obj
@@ -373,7 +414,15 @@ func TestGenericController(t *testing.T) {
 	}
 	bindingCase := gen.generateBindingCase("b1", objs)
 	logger.V(3).Info("Generated bindingCase", "case", bindingCase)
-	wdsKsObjs := []runtime.Object{bindingCase.Binding, ct}
+	ctHPA := &ksapi.CustomTransform{
+		TypeMeta:   metav1.TypeMeta{APIVersion: ksapi.GroupVersion.String(), Kind: "CustomTransform"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-ct-hpa"},
+		Spec: ksapi.CustomTransformSpec{
+			APIGroup: k8sautoscalingapiv2.SchemeGroupVersion.Group,
+			Resource: "horizontalpodautoscalers",
+			Remove:   []string{`$.spec.metrics[*].type`},
+		}}
+	wdsKsObjs := []runtime.Object{bindingCase.Binding, ct, ctHPA}
 	wdsKsClientFake := ksclientfake.NewSimpleClientset(wdsKsObjs...)
 	wdsKsInformerFactory := ksinformers.NewSharedInformerFactory(wdsKsClientFake, 0*time.Minute)
 	wdsDynamicClient := dynamicfake.NewSimpleDynamicClient(scheme, wdsK8sObjs...)
