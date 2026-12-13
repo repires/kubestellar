@@ -43,7 +43,20 @@ func NewOCMTransport() transport.Transport {
 type ocm struct {
 }
 
-var createOnlyStrategy = workv1.UpdateStrategy{Type: workv1.UpdateStrategyTypeCreateOnly}
+// serverSideApplyStrategy uses ServerSideApply with IgnoreFields to ignore storageClassName
+// updates. This prevents the hub from sending null storageClassName when the edge has defaulted
+// it, which would be rejected as an immutable field change.
+var serverSideApplyStrategy = workv1.UpdateStrategy{
+	Type: workv1.UpdateStrategyTypeServerSideApply,
+	ServerSideApply: &workv1.ServerSideApplyConfig{
+		IgnoreFields: []workv1.IgnoreField{
+			{
+				Condition: workv1.IgnoreFieldsConditionOnSpokePresent,
+				JSONPaths: []string{"storageClassName"},
+			},
+		},
+	},
+}
 
 func (ocm *ocm) WrapObjects(wrapees []transport.Wrapee, kindToResource func(schema.GroupKind) string) runtime.Object {
 	manifests := make([]workv1.Manifest, len(wrapees))
@@ -60,7 +73,7 @@ func (ocm *ocm) WrapObjects(wrapees []transport.Wrapee, kindToResource func(sche
 					Namespace: wrapee.Object.GetNamespace(),
 					Name:      wrapee.Object.GetName(),
 				},
-				UpdateStrategy: &createOnlyStrategy,
+				UpdateStrategy: &serverSideApplyStrategy,
 			})
 		}
 	}
