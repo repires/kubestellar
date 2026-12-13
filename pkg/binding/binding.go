@@ -111,6 +111,7 @@ func (c *Controller) syncBinding(ctx context.Context, bindingName string) error 
 		ObservedGeneration: policy.Generation,
 		Conditions:         binding.Status.Conditions,
 		Errors:             append(policyErrors, binding.Status.Errors...),
+		Propagation:        binding.Status.Propagation,
 	}
 	policyEcho, updateErr := c.bindingPolicyClient.UpdateStatus(ctx, policyWithStatus, metav1.UpdateOptions{FieldManager: ControllerName})
 	if updateErr == nil {

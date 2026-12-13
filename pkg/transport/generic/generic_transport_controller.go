@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"go/token"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -690,11 +691,20 @@ func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx contex
 	if err != nil {
 		return fmt.Errorf("failed to build wrapped object(s) from Binding '%s' - %w", binding.GetName(), err)
 	}
-	if binding.Status.ObservedGeneration != binding.Generation || !slices.Equal(binding.Status.Errors, bindingErrors) {
+	// converge actual state to the desired state and record per-cluster outcome
+	var propagation map[string]string
+	var propagateErr error
+	if len(bindingErrors) == 0 {
+		propagation, propagateErr = c.propagateWrappedObjectToClusters(ctx, destToDesiredWrappedObjects, kindToResource, currentWrappedObjectList, binding.Spec.Destinations)
+	} else {
+		klog.FromContext(ctx).Info("Deleting all wrapped objects in ITS because of errors in Binding", "binding", binding.Name)
+	}
+	if binding.Status.ObservedGeneration != binding.Generation || !slices.Equal(binding.Status.Errors, bindingErrors) || !maps.Equal(binding.Status.Propagation, propagation) {
 		bindingCopy := binding.DeepCopy()
 		bindingCopy.Status = v1alpha1.BindingStatus{
 			ObservedGeneration: binding.Generation,
 			Errors:             bindingErrors,
+			Propagation:        propagation,
 		}
 		binding2, err := c.bindingClient.UpdateStatus(ctx, bindingCopy, metav1.UpdateOptions{FieldManager: ControllerName})
 		if err != nil {
@@ -703,15 +713,11 @@ func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx contex
 			klog.FromContext(ctx).V(2).Info("Updated Binding.Status", "bindingName", binding.Name, "resourceVersion", binding2.ResourceVersion)
 		}
 	}
-	c.customTransformCollection.setBindingGroupResources(binding.Name, groupResources)
-	// converge actual state to the desired state
-	if len(bindingErrors) == 0 {
-		if err := c.propagateWrappedObjectToClusters(ctx, destToDesiredWrappedObjects, kindToResource, currentWrappedObjectList, binding.Spec.Destinations); err != nil {
-			return fmt.Errorf("failed to propagate wrapped object(s) for binding '%s' to all required WECs - %w", binding.GetName(), err)
-		}
-	} else {
-		klog.FromContext(ctx).Info("Deleting all wrapped objects in ITS because of errors in Binding", "binding", binding.Name)
+	if propagateErr != nil {
+		return fmt.Errorf("failed to propagate wrapped object(s) for binding '%s' to all required WECs - %w", binding.GetName(), propagateErr)
 	}
+	c.customTransformCollection.setBindingGroupResources(binding.Name, groupResources)
+
 	// all objects that appear in the desired state were handled. need to remove wrapped objects that are not part of the desired state
 	if len(currentWrappedObjectList.Items) > 0 {
 		klog.FromContext(ctx).V(4).Info("Removing unmatched wrapped objects", "binding", binding.Name, "count", len(currentWrappedObjectList.Items))
@@ -1058,19 +1064,25 @@ func (c *genericTransportController) customizeForDestination(object *unstructure
 func (c *genericTransportController) propagateWrappedObjectToClusters(ctx context.Context,
 	destToDesiredWrappedObjects func(v1alpha1.Destination) ([]transportTask, bool),
 	kindToResource func(schema.GroupKind) (string, bool),
-	currentWrappedObjectList *unstructured.UnstructuredList, destinations []v1alpha1.Destination) error {
+	currentWrappedObjectList *unstructured.UnstructuredList, destinations []v1alpha1.Destination) (map[string]string, error) {
 	// if the desired wrapped object is nil, that means we should not propagate this object.
 	// this may happen when the workload section is empty.
 	// this is not an error state but a valid scenario.
 	// return without propagating, the delete section will remove existing instances of the wrapped object from all current destinations.
 	if destToDesiredWrappedObjects == nil {
-		return nil // this is not considered an error.
+		return nil, nil // this is not considered an error.
 	}
 	logger := klog.FromContext(ctx)
 	logger.V(5).Info("In propagateWrappedObjectToClusters", "destinations", destinations)
 
+	propagation := map[string]string{}
+	var firstErr error
 	for _, destination := range destinations {
 		tasks, _ := destToDesiredWrappedObjects(destination)
+		if len(tasks) == 0 {
+			continue
+		}
+		propagation[destination.ClusterId] = "Propagated"
 		for _, task := range tasks {
 			wrappedID := klog.ObjectRef{Namespace: destination.ClusterId, Name: task.ObjU.GetName()}
 			currentWrappedObject := popUnstructuredByID(currentWrappedObjectList, wrappedID)
@@ -1099,12 +1111,17 @@ func (c *genericTransportController) propagateWrappedObjectToClusters(ctx contex
 				}
 			}
 			if err := c.createOrUpdateWrappedObject(ctx, destination.ClusterId, task.ObjU); err != nil {
-				return fmt.Errorf("failed to propagate wrapped object to cluster mailbox namespace '%s' - %w", destination.ClusterId, err)
+				wrappedErr := fmt.Errorf("failed to propagate wrapped object to cluster mailbox namespace '%s' - %w", destination.ClusterId, err)
+				propagation[destination.ClusterId] = "Failed: " + err.Error()
+				if firstErr == nil {
+					firstErr = wrappedErr
+				}
+				break
 			}
 		}
 	}
 
-	return nil
+	return propagation, firstErr
 }
 
 func popUnstructuredByID(list *unstructured.UnstructuredList, id klog.ObjectRef) *unstructured.Unstructured {

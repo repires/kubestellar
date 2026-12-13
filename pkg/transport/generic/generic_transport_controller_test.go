@@ -44,6 +44,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/klog/v2"
 	"k8s.io/klog/v2/ktesting"
@@ -437,4 +438,99 @@ func TestGenericController(t *testing.T) {
 	} else {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
 	}
+}
+
+func TestPropagateWrappedObjectToClustersPropagationStatus(t *testing.T) {
+	_, ctx := ktesting.NewTestContext(t)
+	wrapperGVR := workapi.GroupVersion.WithResource("manifestworks")
+	makeWrapped := func(name string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetAPIVersion(workapi.GroupVersion.String())
+		u.SetKind("ManifestWork")
+		u.SetName(name)
+		return u
+	}
+	newCtrl := func(t *testing.T, failCluster string) *genericTransportController {
+		scheme := runtime.NewScheme()
+		if err := workapi.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		dc := dynamicfake.NewSimpleDynamicClient(scheme)
+		if failCluster != "" {
+			dc.PrependReactor("create", "manifestworks", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if ca, ok := action.(k8stesting.CreateAction); ok && ca.GetNamespace() == failCluster {
+					return true, nil, fmt.Errorf("simulated create failure")
+				}
+				return false, nil, nil
+			})
+		}
+		return &genericTransportController{transportClient: dc, wrappedObjectGVR: wrapperGVR}
+	}
+	kindToResource := func(k8sschema.GroupKind) (string, bool) { return "manifestworks", true }
+	taskFor := func(name string) func(ksapi.Destination) ([]transportTask, bool) {
+		return func(ksapi.Destination) ([]transportTask, bool) {
+			return []transportTask{{ObjU: makeWrapped(name)}}, true
+		}
+	}
+	dests := []ksapi.Destination{{ClusterId: "cluster-1"}, {ClusterId: "cluster-2"}}
+
+	t.Run("nil dest func returns nil", func(t *testing.T) {
+		propagation, err := newCtrl(t, "").propagateWrappedObjectToClusters(ctx, nil, kindToResource, &unstructured.UnstructuredList{}, dests)
+		if err != nil || propagation != nil {
+			t.Fatalf("expected (nil, nil), got (%v, %v)", propagation, err)
+		}
+	})
+
+	t.Run("no tasks leaves no entries", func(t *testing.T) {
+		none := func(ksapi.Destination) ([]transportTask, bool) { return nil, false }
+		propagation, err := newCtrl(t, "").propagateWrappedObjectToClusters(ctx, none, kindToResource, &unstructured.UnstructuredList{}, dests)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(propagation) != 0 {
+			t.Fatalf("expected empty propagation, got %v", propagation)
+		}
+	})
+
+	t.Run("all succeed", func(t *testing.T) {
+		c := newCtrl(t, "")
+		propagation, err := c.propagateWrappedObjectToClusters(ctx, taskFor("w1"), kindToResource, &unstructured.UnstructuredList{}, dests)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if propagation["cluster-1"] != "Propagated" || propagation["cluster-2"] != "Propagated" {
+			t.Fatalf("expected both Propagated, got %v", propagation)
+		}
+		for _, d := range dests {
+			obj, err := c.transportClient.Resource(wrapperGVR).Namespace(d.ClusterId).Get(ctx, "w1", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("wrapped object not created in %s: %v", d.ClusterId, err)
+			}
+			_ = obj
+		}
+	})
+
+	t.Run("one cluster fails", func(t *testing.T) {
+		c := newCtrl(t, "cluster-2")
+		propagation, err := c.propagateWrappedObjectToClusters(ctx, taskFor("w1"), kindToResource, &unstructured.UnstructuredList{}, dests)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if propagation["cluster-1"] != "Propagated" {
+			t.Errorf("cluster-1 = %q, want Propagated", propagation["cluster-1"])
+		}
+		if got := propagation["cluster-2"]; got != "Failed: failed to create wrapped object 'w1' in destination WEC mailbox namespace 'cluster-2' - simulated create failure" {
+			t.Errorf("cluster-2 = %q", got)
+		}
+	})
+
+	t.Run("no destinations", func(t *testing.T) {
+		propagation, err := newCtrl(t, "").propagateWrappedObjectToClusters(ctx, taskFor("w1"), kindToResource, &unstructured.UnstructuredList{}, nil)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(propagation) != 0 {
+			t.Fatalf("expected empty propagation, got %v", propagation)
+		}
+	})
 }

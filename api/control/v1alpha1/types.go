@@ -267,6 +267,12 @@ type BindingPolicyStatus struct {
 
 	// +optional
 	Errors []string `json:"errors,omitempty"`
+
+	// Propagation records per-cluster workload propagation outcome,
+	// keyed by cluster name. Value is a short summary, e.g.
+	// "Propagated" or "Failed: <error>".
+	// +optional
+	Propagation map[string]string `json:"propagation,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -391,6 +397,12 @@ type BindingStatus struct {
 
 	ObservedGeneration int64    `json:"observedGeneration"`
 	Errors             []string `json:"errors,omitempty"`
+
+	// Propagation records per-cluster workload propagation outcome,
+	// keyed by cluster name. Value is a short summary, e.g.
+	// "Propagated" or "Failed: <error>".
+	// +optional
+	Propagation map[string]string `json:"propagation,omitempty"`
 }
 
 // BindingList is the API type for a list of Binding

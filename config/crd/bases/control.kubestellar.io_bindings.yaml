@@ -338,6 +338,14 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              propagation:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Propagation records per-cluster workload propagation outcome,
+                  keyed by cluster name. Value is a short summary, e.g.
+                  "Propagated" or "Failed: <error>".
+                type: object
             required:
             - observedGeneration
             type: object
