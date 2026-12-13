@@ -45,13 +45,33 @@ type ocm struct {
 
 var createOnlyStrategy = workv1.UpdateStrategy{Type: workv1.UpdateStrategyTypeCreateOnly}
 
+// pvcSSAStrategy lets the edge default immutable PVC fields (storageClassName,
+// volumeName) without the hub manifest failing every update (#3855). Other
+// fields still apply, so label/spec changes and tracking keep working.
+var pvcSSAStrategy = workv1.UpdateStrategy{
+	Type: workv1.UpdateStrategyTypeServerSideApply,
+	ServerSideApply: &workv1.ServerSideApplyConfig{
+		IgnoreFields: []workv1.IgnoreField{{
+			Condition: workv1.IgnoreFieldsConditionOnSpokePresent,
+			JSONPaths: []string{".spec.storageClassName", ".spec.volumeName", ".spec.volumeAttributesClassName"},
+		}},
+	},
+}
+
 func (ocm *ocm) WrapObjects(wrapees []transport.Wrapee, kindToResource func(schema.GroupKind) string) runtime.Object {
 	manifests := make([]workv1.Manifest, len(wrapees))
 	var configs []workv1.ManifestConfigOption
 	for i, wrapee := range wrapees {
 		manifests[i].RawExtension = runtime.RawExtension{Object: wrapee.Object}
-		if wrapee.CreateOnly {
-			gvk := wrapee.Object.GroupVersionKind()
+		gvk := wrapee.Object.GroupVersionKind()
+		var strategy *workv1.UpdateStrategy
+		switch {
+		case wrapee.CreateOnly:
+			strategy = &createOnlyStrategy
+		case gvk.Group == "" && gvk.Kind == "PersistentVolumeClaim":
+			strategy = &pvcSSAStrategy
+		}
+		if strategy != nil {
 			rsc := kindToResource(gvk.GroupKind())
 			configs = append(configs, workv1.ManifestConfigOption{
 				ResourceIdentifier: workv1.ResourceIdentifier{
@@ -60,7 +80,7 @@ func (ocm *ocm) WrapObjects(wrapees []transport.Wrapee, kindToResource func(sche
 					Namespace: wrapee.Object.GetNamespace(),
 					Name:      wrapee.Object.GetName(),
 				},
-				UpdateStrategy: &createOnlyStrategy,
+				UpdateStrategy: strategy,
 			})
 		}
 	}
