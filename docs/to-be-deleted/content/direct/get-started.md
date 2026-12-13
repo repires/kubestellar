@@ -14,6 +14,8 @@ The two ways to create this simple configuration are as follows.
 
 For some users on WSL, use of the setup procedure on this page and/or the demo environment creation script may require running as the user `root` in Linux. There is a [known issue about this](knownissue-helm-ghcr.md).
 
+If you cannot use WSL, follow the [Windows-native setup instructions](get-started-windows.md), which cover the same demo system in `cmd` and PowerShell.
+
 ### Note for MacOS users
 Running multiple `kind` clusters on macOS may require increasing Docker Desktop’s memory allocation  
 (4–6 GB recommended). Users with 8 GB RAM should avoid running more than 2–3 clusters concurrently or prefer `k3d` for lower overhead.

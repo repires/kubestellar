@@ -42,6 +42,7 @@ nav:
       - Guide Overview: direct/user-guide-intro.md
       - Observability: direct/observability.md
       - Getting Started: direct/get-started.md
+      - Getting Started on Windows (native): direct/get-started-windows.md
       - Getting Started from OCM: direct/start-from-ocm.md
       - General Setup:
           - Overview: direct/setup-overview.md

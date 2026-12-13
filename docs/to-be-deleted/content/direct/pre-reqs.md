@@ -3,6 +3,8 @@
 The following prerequisites are required.
 You can use the [check-pre-req](#automated-check-of-prerequisites-for-kubestellar) script, to validate if all needed prerequisites are installed.
 
+> **Note for Windows users:** the automated check script is a bash script and does not run natively in `cmd` or PowerShell. On Windows, install the tools listed below (put each `.exe` in a folder on your `PATH`) and check the versions manually with `docker --version`, `kubectl version --client`, `helm version`, `kind version`, `kflex version`, and `clusteradm version`. See [Getting Started on Windows](get-started-windows.md) for the full native setup.
+
 
 ## Infrastructure (clusters)
 
