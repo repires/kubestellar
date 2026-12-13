@@ -73,11 +73,11 @@ func main() {
 		PProfBindAddr:       ":8082",
 	}
 	var enableLeaderElection bool
-	var itsName string
+	var itsName []string
 	var wdsName string
 	var allowedGroupsString string
 	var controllers []string
-	pflag.StringVar(&itsName, "its-name", "", "name of the Inventory and Transport Space to connect to (empty string means to use the only one)")
+	pflag.StringSliceVar(&itsName, "its-name", []string{}, "name of the Inventory and Transport Space to connect to (empty string means to use the only one, comma-separated for multiple)")
 	pflag.StringVar(&wdsName, "wds-name", "", "name of the workload description space to connect to")
 	pflag.StringVar(&allowedGroupsString, "api-groups", "", "list of allowed api groups, comma separated. Empty string means all API groups are allowed")
 	pflag.StringSliceVar(&controllers, "controllers", []string{}, "list of controllers to be started by the controller manager, lower case and comma separated, e.g. 'binding,status'. If not specified (or empty list specified), all controllers are started. Currently available controllers are 'binding' and 'status'.")
@@ -97,6 +97,15 @@ func main() {
 	logger := klog.FromContext(ctx)
 	ctrl.SetLogger(logger)
 	setupLog := logger.WithName("setup")
+	// Extract first non-empty ITS name from comma-separated list
+	if len(itsName) > 0 {
+		for _, name := range itsName {
+			if name = strings.TrimSpace(name); name != "" {
+				itsName = []string{name}
+				break
+			}
+		}
+	}
 
 	pflag.VisitAll(func(flg *pflag.Flag) {
 		setupLog.Info("Command line flag", "name", flg.Name, "value", flg.Value)
@@ -136,12 +145,16 @@ func main() {
 
 	// get the config for ITS
 	setupLog.Info("Getting config for ITS")
-	itsRestConfig, itsName, err := ctrlutil.GetITSKubeconfig(setupLog, itsName)
+	var itsNameArg string
+	if len(itsName) > 0 {
+		itsNameArg = itsName[0]
+	}
+	itsRestConfig, itsNameStr, err := ctrlutil.GetITSKubeconfig(setupLog, itsNameArg)
 	if err != nil {
 		setupLog.Error(err, "unable to get ITS kubeconfig")
 		os.Exit(1)
 	}
-	setupLog.Info("Got config for ITS", "name", itsName)
+	setupLog.Info("Got config for ITS", "name", itsNameStr)
 	itsRestConfig = itsClientLimits.LimitConfig(itsRestConfig)
 
 	workloadEventRelay := &workloadEventRelay{}
