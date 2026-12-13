@@ -30,7 +30,9 @@ jobs:
     name: Spellcheck
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4.1.1
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.1.1
+      with:
+        persist-credentials: 'false'
 
     - uses: rojopolis/spellcheck-github-actions@0.34.0
       name: Spellcheck
