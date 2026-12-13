@@ -64,6 +64,8 @@ KubeStellar is a platform — the core orchestration engine is complemented by s
 
 > **AI-native stack**: combine [`kubestellar-mcp`](https://github.com/kubestellar/kubestellar-mcp) (natural-language cluster ops via Claude/Cursor/Windsurf) with Console's LLM-d monitoring cards for end-to-end AI inference infrastructure management.
 
+See [docs/ECOSYSTEM.md](./docs/ECOSYSTEM.md) for the full ecosystem map.
+
 ## Website
 
 For usage, architecture, and other documentation, see [the website](https://kubestellar.io).
