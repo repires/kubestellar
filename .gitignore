@@ -56,3 +56,15 @@ core-chart/charts/
 *.a
 *.pyc
 __pycache__/
+
+# Agent-generated operational artifacts (write outside worktree, not to repo)
+# Issue #3819: prevent accidental commits of agent logs to repo root.
+*_log.md
+*-diagnosis.md
+*-summary.txt
+pr.md
+reviewer_log.md
+# Also cover console cleanup names at root
+cron_scan_log.md
+release-failure-diagnosis.md
+release-failure-summary.txt
