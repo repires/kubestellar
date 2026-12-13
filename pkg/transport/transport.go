@@ -37,6 +37,10 @@ type Transport interface {
 	// This almost an the inverse of WrapObjects, but does not return the full contents of each workload object.
 	// `kindToResource` is a typical Map.Get function.
 	UnwrapObjects(wrapped runtime.Object, kindToResource func(schema.GroupKind) (string, bool)) (Gloss, error)
+
+	// ExtractWorkloadObjects returns the full workload objects contained in a wrapped object.
+	// This is used for spec comparison to detect drift beyond identity.
+	ExtractWorkloadObjects(wrapped runtime.Object) ([]*unstructured.Unstructured, error)
 }
 
 // Wrapee is a workload object to wrap and its associated create-only bit

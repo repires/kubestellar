@@ -329,6 +329,10 @@ func (tt *testTransport) WrapObjects(wrapees []transport.Wrapee, kindToResource 
 	}
 }
 
+func (tt *testTransport) ExtractWorkloadObjects(wrapped runtime.Object) ([]*unstructured.Unstructured, error) {
+	return nil, nil
+}
+
 func (tt *testTransport) UnwrapObjects(wrapped runtime.Object, kindToResource func(k8sschema.GroupKind) (string, bool)) (transport.Gloss, error) {
 	return transport.Gloss{}, nil
 }

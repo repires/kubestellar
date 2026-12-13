@@ -17,6 +17,7 @@ limitations under the License.
 package transport
 
 import (
+	"reflect"
 	"context"
 	"fmt"
 	"go/token"
@@ -1088,9 +1089,38 @@ func (c *genericTransportController) propagateWrappedObjectToClusters(ctx contex
 				// It does not take into account the effects of absence of, or changes in, CustomTransform objects.
 				generationMatch := actualGeneration == desiredGeneration
 				glossEqual := abstract.PrimitiveMapEqual(task.Gloss, gloss)
+				// Spec drift check: even if generation/gloss match, workload specs may have drifted on edge.
+				// This catches Service port/ExternalName changes that would otherwise be ignored.
+				specsDiffer := false
 				if generationMatch && glossEqual {
+					desiredWorkloadObjs, err := c.transport.ExtractWorkloadObjects(task.ObjU)
+					if err == nil {
+						workloadObjs, err := c.transport.ExtractWorkloadObjects(currentWrappedObject)
+						if err == nil {
+							for _, desired := range desiredWorkloadObjs {
+								for _, current := range workloadObjs {
+									if desired.GroupVersionKind() == current.GroupVersionKind() &&
+										desired.GetName() == current.GetName() &&
+										desired.GetNamespace() == current.GetNamespace() {
+										if !deepEqualSpecs(desired, current) {
+											specsDiffer = true
+											break
+										}
+									}
+								}
+								if specsDiffer {
+									break
+								}
+							}
+						}
+					}
+				}
+				if generationMatch && glossEqual && !specsDiffer {
 					logger.V(5).Info("No need to change wrapped object", "id", wrappedID)
 					continue
+				}
+				if specsDiffer {
+					logger.V(5).Info("Spec drift detected - need to update wrapped object", "id", wrappedID)
 				}
 				if glossEqual {
 					logger.V(5).Info("Need to change wrapped object because of Binding generation mismatch", "id", wrappedID, "desiredGeneration", desiredGeneration, "actualGeneration", actualGeneration)
@@ -1295,4 +1325,18 @@ func customTransformToDomain(obj any) ([]string, error) {
 
 func customTransformDomainKey(apiGroup, resource string) string {
 	return apiGroup + "/" + resource
+}
+
+// deepEqualSpecs compares two unstructured objects' spec content.
+// It returns true if the specs are deeply equal, false otherwise.
+func deepEqualSpecs(obj1, obj2 *unstructured.Unstructured) bool {
+	spec1, found1, err1 := unstructured.NestedMap(obj1.Object, "spec")
+	if err1 != nil || !found1 {
+		return false
+	}
+	spec2, found2, err2 := unstructured.NestedMap(obj2.Object, "spec")
+	if err2 != nil || !found2 {
+		return false
+	}
+	return reflect.DeepEqual(spec1, spec2)
 }
