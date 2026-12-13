@@ -66,7 +66,7 @@ type CombinedStatusResolver interface {
 	// that should be queued for syncing.
 	NoteBindingResolution(ctx context.Context, bindingName string, bindingResolution binding.Resolution, deleted bool,
 		workStatusIndexer cache.Indexer,
-		statusCollectorLister controllisters.StatusCollectorLister) sets.Set[util.ObjectIdentifier]
+		statusCollectorLister controllisters.StatusCollectorLister) (sets.Set[util.ObjectIdentifier], error)
 
 	// NoteStatusCollector notes a statuscollector's spec.
 	// The statuscollector is cached on the resolver's level, and is updated
@@ -82,14 +82,14 @@ type CombinedStatusResolver interface {
 	// that should be queued for syncing, respectively.
 	NoteStatusCollector(ctx context.Context, statusCollector *v1alpha1.StatusCollector, deleted bool,
 		workStatusIndexer cache.Indexer,
-	) (sets.Set[util.ObjectIdentifier], sets.Set[string])
+	) (sets.Set[util.ObjectIdentifier], sets.Set[string], error)
 
 	// NoteWorkStatus notes a workstatus in the combinedstatus resolutions
 	// associated with its source workload object.
 	//
 	// The returned set contains the identifiers of combinedstatus objects
 	// that should be queued for syncing.
-	NoteWorkStatus(ctx context.Context, workStatus *workStatus) sets.Set[util.ObjectIdentifier]
+	NoteWorkStatus(ctx context.Context, workStatus *workStatus) (sets.Set[util.ObjectIdentifier], error)
 
 	// ResolutionExists returns true if a combinedstatus resolution is
 	// associated with the given name. The name is expected to follow the
@@ -192,7 +192,7 @@ func (c *combinedStatusResolver) CompareCombinedStatus(bindingName string,
 // that should be queued for syncing.
 func (c *combinedStatusResolver) NoteBindingResolution(ctx context.Context, bindingName string, bindingResolution binding.Resolution,
 	deleted bool, workStatusIndexer cache.Indexer,
-	statusCollectorLister controllisters.StatusCollectorLister) sets.Set[util.ObjectIdentifier] {
+	statusCollectorLister controllisters.StatusCollectorLister) (sets.Set[util.ObjectIdentifier], error) {
 	logger := klog.FromContext(ctx)
 	c.Lock()
 	defer c.Unlock()
@@ -203,7 +203,7 @@ func (c *combinedStatusResolver) NoteBindingResolution(ctx context.Context, bind
 	// (1)
 	if deleted {
 		logger.V(3).Info("Deleting CombinedStatus resolutions for Binding", "name", bindingName)
-		return c.deleteResolutionsForBindingWriteLocked(bindingName)
+		return c.deleteResolutionsForBindingWriteLocked(bindingName), nil
 	} else {
 		logger.V(3).Info("Noting non-deleted resolutions for Binding", "name", bindingName, "bindingResolution", bindingResolution)
 	}
@@ -294,7 +294,7 @@ func (c *combinedStatusResolver) NoteBindingResolution(ctx context.Context, bind
 	logger.V(5).Info("After evaluateWorkStatusesPerBindingReadLocked", "binding", bindingName,
 		"workloadIdentifiersToEvaluate", util.K8sSet4Log(workloadIdentifiersToEvaluate),
 		"dueToEvaluation", util.K8sSet4Log(dueToEvaluation))
-	return combinedStatusIdentifiersToQueue.Union(dueToEvaluation)
+	return combinedStatusIdentifiersToQueue.Union(dueToEvaluation), nil
 }
 
 // deleteResolutionsForBindingWriteLocked deletes all combinedstatus resolutions associated with the given binding name.
@@ -328,7 +328,8 @@ func (c *combinedStatusResolver) deleteResolutionsForBindingWriteLocked(bindingN
 // The returned set contains the identifiers of combinedstatus objects
 // that should be queued for syncing.
 // TODO: handle errors
-func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus *workStatus) sets.Set[util.ObjectIdentifier] {
+func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus *workStatus) (sets.Set[util.ObjectIdentifier], error) {
+
 	c.RLock()
 	defer c.RUnlock()
 	logger := klog.FromContext(ctx)
@@ -343,7 +344,11 @@ func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus 
 			continue
 		}
 
-		content := getCombinedContentMap(c.wdsListers, workStatus, resolution)
+		content, err := getCombinedContentMap(c.wdsListers, workStatus, resolution)
+		if err != nil {
+			logger.Error(err, "failed to get combined content map", "workStatusSourceObjectIdentifier", workStatus.SourceObjectIdentifier)
+			return sets.New[util.ObjectIdentifier](), err
+		}
 
 		// this call logs errors, but does not return them for now
 		if resolution.evaluateWorkStatus(ctx, c.celEvaluator, workStatus.SourceObjectIdentifier, bindingName, workStatus.WECName, content) {
@@ -355,7 +360,7 @@ func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus 
 	}
 	logger.V(5).Info("Done considering bindingResolutions", "workStatusRef", workStatus.workStatusRef, "statusLen", len(workStatus.status), "count", len(c.bindingNameToResolutions))
 
-	return combinedStatusIdentifiersToQueue
+	return combinedStatusIdentifiersToQueue, nil
 }
 
 // NoteStatusCollector notes a statuscollector's spec.
@@ -372,7 +377,7 @@ func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus 
 // that should be queued for syncing, respectively.
 func (c *combinedStatusResolver) NoteStatusCollector(
 	ctx context.Context, statusCollector *v1alpha1.StatusCollector, deleted bool, workStatusIndexer cache.Indexer,
-) (sets.Set[util.ObjectIdentifier], sets.Set[string]) {
+) (sets.Set[util.ObjectIdentifier], sets.Set[string], error) {
 	logger := klog.FromContext(ctx)
 	c.Lock()
 	defer c.Unlock()
@@ -380,7 +385,7 @@ func (c *combinedStatusResolver) NoteStatusCollector(
 	currentSpec := c.statusCollectorNameToSpec[statusCollector.Name]
 	if !deleted && currentSpec != nil && statusCollectorSpecsMatch(currentSpec, &statusCollector.Spec) {
 		logger.V(5).Info("No change in StatusCollector", "name", statusCollector.Name)
-		return nil, nil // already cached and the spec has not changed
+		return nil, nil, nil // already cached and the spec has not changed
 	}
 	logger.V(5).Info("Noting StatusCollector", "name", statusCollector.Name, "numBindings", len(c.bindingNameToResolutions), "deleted", deleted)
 
@@ -417,7 +422,7 @@ func (c *combinedStatusResolver) NoteStatusCollector(
 		delete(c.statusCollectorNameToSpec, statusCollector.Name)
 	}
 
-	return combinedStatusIdentifiersToQueue, bindingNamesToQueue
+	return combinedStatusIdentifiersToQueue, bindingNamesToQueue, nil
 }
 
 // ResolutionExists returns true if a combinedstatus resolution is
@@ -534,7 +539,11 @@ func (c *combinedStatusResolver) evaluateWorkStatusesPerBindingReadLocked(ctx co
 			}
 
 			csResolution := c.bindingNameToResolutions[bindingName][workStat.SourceObjectIdentifier]
-			content := getCombinedContentMap(c.wdsListers, workStat, csResolution)
+			content, err := getCombinedContentMap(c.wdsListers, workStat, csResolution)
+			if err != nil {
+				logger.Error(err, "failed to get combined content map", "workloadObjIdentifier", workStat.SourceObjectIdentifier, "destination", destination)
+				continue
+			}
 
 			// evaluate workstatus
 			if csResolution.evaluateWorkStatus(ctx, c.celEvaluator, workloadObjIdentifier, bindingName, workStat.WECName, content) {

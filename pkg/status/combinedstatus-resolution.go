@@ -1006,7 +1006,7 @@ func calculateCombinedFieldAggregation(combinedFieldNamedAgg v1alpha1.NamedAggre
 
 // getCombinedFieldSubject returns the subject of the combinedField evaluation.
 // If the subject does not conform to the expected type, the function logs an
-// error and returns nil. TODO: handle errors
+// error and returns nil.
 // The given `row` map has domain = name of a NamedAggregator,
 // domain = evaluated value (before aggregation, of course) for a given WEC.
 func getCombinedFieldSubject(combinedFieldNamedAgg v1alpha1.NamedAggregator, row map[string]ref.Val) (*float64, string) {
@@ -1070,6 +1070,7 @@ func getCombinedFieldSubject(combinedFieldNamedAgg v1alpha1.NamedAggregator, row
 		}
 		return &f, ""
 	default:
+		klog.ErrorS(errors.New("combinedField subject has unexpected type"), "evalValueType", fmt.Sprintf("%T", evalValue))
 		return nil, fmt.Sprintf("combinedField subject has unexpected type %T", evalValue)
 	}
 }
