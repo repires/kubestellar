@@ -885,8 +885,11 @@ func (c *genericTransportController) wrapBatch(batchToPropagate []transport.Wrap
 		// pay attention - we cannot use the Binding object name, cause we might have duplicate names coming from different WDS spaces.
 		// we add WdsName to the object name to assure name uniqueness,
 		// in order to easily get the origin Binding object name and wds, we add it as an annotations.
-		wrapperName = fmt.Sprintf("%s-%s-%d", binding.GetName(), c.wdsName, numShard)
-	}
+		// Include uidToPropagate so a recreate (same name, new UID, e.g. StatefulSet) gets a new
+		// wrapped-object name; the stale object is deleted by the unmatched-delete loop at the end
+		// of updateWrappedObjectsAndFinalizer.
+	wrapperName = fmt.Sprintf("%s-%s-%d-%s", binding.GetName(), c.wdsName, numShard, uidToPropagate)
+}
 	wrappedObject.SetName(wrapperName)
 	setLabel(wrappedObject, originOwnerReferenceLabel, binding.GetName())
 	setLabel(wrappedObject, originWdsLabel, c.wdsName)

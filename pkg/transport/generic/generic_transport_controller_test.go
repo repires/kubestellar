@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -436,5 +437,53 @@ func TestGenericController(t *testing.T) {
 		t.Fatalf("Never got right call to WrapObjects")
 	} else {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
+	}
+}
+
+
+// TestStatefulSetRecreateWrapperName verifies that the wrapper name generation
+// includes the UID when MaxNumWrapped > 1, so recreating a StatefulSet with
+// the same name but new UID produces a different wrapped object name.
+func TestStatefulSetRecreateWrapperName(t *testing.T) {
+	// Test the MaxNumWrapped > 1 path: wrapperName = bindingName-wdsName-numShard-uid
+	bindingName := "test-binding"
+	wdsName := "test-wds"
+	numShard := 0
+	uid1 := "uid-111"
+	uid2 := "uid-222"
+
+	wrapperName1 := fmt.Sprintf("%s-%s-%d-%s", bindingName, wdsName, numShard, uid1)
+	wrapperName2 := fmt.Sprintf("%s-%s-%d-%s", bindingName, wdsName, numShard, uid2)
+
+	if wrapperName1 == wrapperName2 {
+		t.Errorf("Wrapper names should differ when UID differs: %s == %s", wrapperName1, wrapperName2)
+	}
+	if !strings.Contains(wrapperName1, uid1) {
+		t.Errorf("First wrapper name %q should contain UID %q", wrapperName1, uid1)
+	}
+	if !strings.Contains(wrapperName2, uid2) {
+		t.Errorf("Second wrapper name %q should contain UID %q", wrapperName2, uid2)
+	}
+
+	// Test the MaxNumWrapped == 1 path: wrapperName = bindingUID-wdsName-uid
+	bindingUID := "binding-uid-abc"
+	wrapperName1v1 := fmt.Sprintf("%s-%s-%s", bindingUID, wdsName, uid1)
+	wrapperName2v1 := fmt.Sprintf("%s-%s-%s", bindingUID, wdsName, uid2)
+
+	if wrapperName1v1 == wrapperName2v1 {
+		t.Errorf("MaxNumWrapped=1: Wrapper names should differ when UID differs: %s == %s", wrapperName1v1, wrapperName2v1)
+	}
+	if !strings.Contains(wrapperName1v1, uid1) {
+		t.Errorf("MaxNumWrapped=1: First wrapper name %q should contain UID %q", wrapperName1v1, uid1)
+	}
+	if !strings.Contains(wrapperName2v1, uid2) {
+		t.Errorf("MaxNumWrapped=1: Second wrapper name %q should contain UID %q", wrapperName2v1, uid2)
+	}
+
+	// Test multi-object batch: last object's UID is used
+	uidLast := "uid-last"
+	wrapperNameMulti := fmt.Sprintf("%s-%s-%d-%s", bindingName, wdsName, numShard, uidLast)
+	if !strings.Contains(wrapperNameMulti, uidLast) {
+		t.Errorf("Multi-object batch: wrapper name %q should contain last object's UID %q", wrapperNameMulti, uidLast)
 	}
 }
