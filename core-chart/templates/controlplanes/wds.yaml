@@ -9,6 +9,7 @@ spec:
   type: {{ .type | default "k8s" }}
   waitForPostCreateHooks: true
   postCreateHooks:
+    - hookName: disable-webhook-admission
     - hookName: kubestellar-controller
       vars:
         APIGroups: '{{ .APIGroups }}'
