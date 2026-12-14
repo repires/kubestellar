@@ -198,6 +198,46 @@ clusteradm --context its1 get token | grep '^clusteradm join' | \
 clusteradm --context its1 accept --clusters openshift-cluster
 ```
 
+#### Important Notes for OpenShift
+
+- **Missing `kube-public/cluster-info` ConfigMap**: OpenShift clusters do not have the `kube-public/cluster-info` ConfigMap that the `clusteradm join` command expects to read. This is expected behavior.
+
+- **Non-fatal warning**: When running `clusteradm join` on OpenShift, you may see a warning about not being able to access the `kube-public/cluster-info` ConfigMap. This is a non-fatal warning - the Command Signing Request (CSR) is still created per attempt.
+
+- **CSR approval required**: The CSR created by the `clusteradm join` command will appear as `Pending` in the ITS. You need to approve this CSR on the ITS/hub using:
+  ```shell
+  clusteradm --context <its-context> accept --clusters <your-wec-name>
+  ```
+
+- **Workaround**: If you encounter issues with the `clusteradm join` command, you can run the following script on your WEC context before attempting to join:
+  ```bash
+  #!/bin/bash
+
+  # generate the cluster-info config map when missing
+
+  generate_cluster_info() {
+    kubectl -n kube-public get configmap cluster-info &>/dev/null
+    if [ "$?" -eq 0 ]; then
+      echo "Cluster info found, nothing to be done"
+      return
+    fi
+    echo "Generating new cluster info"
+
+    kubectl config view --flatten --minify > /tmp/.kubeconfig-cluster-info
+
+    kubectl -n kube-public create configmap cluster-info \
+    --from-file=kubeconfig=/tmp/.kubeconfig-cluster-info
+
+    rm /tmp/.kubeconfig-cluster-info
+  }
+
+  generate_cluster_info
+  ```
+
+  This script creates the missing `cluster-info` ConfigMap in the `kube-public` namespace, which is required for the `clusteradm join` command to work properly on OpenShift.
+
+- **Do not use `--force-internal-endpoint-lookup`**: This flag is not needed and may cause issues on OpenShift clusters.
+
 ### Cloud Provider Clusters
 
 For clusters from cloud providers (EKS, GKE, AKS, etc.):

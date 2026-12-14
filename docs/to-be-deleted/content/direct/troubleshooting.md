@@ -41,11 +41,43 @@ verbosity (`-v`) of various controllers.
 - If a controller's `-v` is not at least 5, increase it.
 - Remember that Kubernetes controllers tend to report transient problems as errors without making it clear that the problem is transient and tend to not make it clear if/when the problem has been resolved (sigh).
 
+## OpenShift-specific issues
+
+### Missing `kube-public/cluster-info` ConfigMap
+
+When registering an OpenShift cluster using `clusteradm join`, you may see a warning about not being able to access the `kube-public/cluster-info` ConfigMap:
+
+```
+Unable to get cluster-info from kube-public. Error: configmaps "cluster-info" is forbidden
+```
+
+**This is a non-fatal warning.** The CSR (Certificate Signing Request) is still created, and the cluster can be registered by approving the CSR on the ITS/hub.
+
+**Solution:** Approve the pending CSR on the ITS:
+```shell
+clusteradm --context <its-context> accept --clusters <cluster-name>
+```
+
+If the `clusteradm join` command fails, you can create the missing ConfigMap before joining using this script on the WEC context:
+
+```bash
+#!/bin/bash
+kubectl -n kube-public get configmap cluster-info &>/dev/null
+if [ "$?" -eq 0 ]; then
+  echo "Cluster info found, nothing to be done"
+  exit 0
+fi
+echo "Generating new cluster info"
+kubectl config view --flatten --minify > /tmp/.kubeconfig-cluster-info
+kubectl -n kube-public create configmap cluster-info --from-file=kubeconfig=/tmp/.kubeconfig-cluster-info
+rm /tmp/.kubeconfig-cluster-info
+```
+
 ## Some known problems
 
 We have [the start of a list](known-issues.md).
 
-## Making a good trouble report
+## Making a good Trouble report
 
 Basic configuration information.
 
