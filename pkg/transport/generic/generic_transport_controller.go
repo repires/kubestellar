@@ -18,9 +18,12 @@ package transport
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/token"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -72,6 +75,11 @@ const (
 	originOwnerGenerationAnnotation = "transport.kubestellar.io/originOwnerReferenceBindingGeneration"
 
 	customTransformDomainIndexName = "custom-transform-domain"
+
+	// deletionCompletionTimeout bounds the wait for a wrapped object to actually disappear
+	// from the ITS. It is long enough for the ITS to record a deletion and short enough to
+	// requeue the Binding rather than stall the controller forever.
+	deletionCompletionTimeout = 30 * time.Second
 )
 
 // objectsFilter map from gvk to a filter function to clean specific fields from objects before adding them to a wrapped object.
@@ -868,9 +876,21 @@ func (c *genericTransportController) computeDestToCustomizedObjects(uncustomized
 	return destToCustomizedWrapees, bindingErrors
 }
 
+// shardNameHash returns a short, stable hash of the identities (in the WDS) of the objects in one
+// batch of wrapees, so that the name of a wrapped object is a function of which objects it wraps.
+// The identity includes the object's UID in the WDS, so that a recreated object (same name, new UID)
+// gets a wrapped object of its own rather than sharing the old one's name. TransformObject strips
+// the UID, so it can not be recovered from the wrapped contents afterwards.
+func shardNameHash(batchIdentities []string) string {
+	ids := slices.Clone(batchIdentities)
+	slices.Sort(ids)
+	hash := sha256.Sum256([]byte(strings.Join(ids, "\n")))
+	return hex.EncodeToString(hash[:8])
+}
+
 // wrapBatch invokes the transport's WrapObjects.
 // uidToPropagate is the UID (in the WDS) of one of the objects in batchToPropagate.
-func (c *genericTransportController) wrapBatch(batchToPropagate []transport.Wrapee, uidToPropagate string, kindToResource func(schema.GroupKind) (string, bool), binding *v1alpha1.Binding, numShard int) (*unstructured.Unstructured, error) {
+func (c *genericTransportController) wrapBatch(batchToPropagate []transport.Wrapee, batchIdentities []string, uidToPropagate string, kindToResource func(schema.GroupKind) (string, bool), binding *v1alpha1.Binding) (*unstructured.Unstructured, error) {
 	wrapped := c.transport.WrapObjects(batchToPropagate, abstract.DropOK11(kindToResource))
 	wrappedObject, err := convertObjectToUnstructured(wrapped)
 	if err != nil {
@@ -881,11 +901,14 @@ func (c *genericTransportController) wrapBatch(batchToPropagate []transport.Wrap
 		// Make the name a function of the content, to get stability.
 		wrapperName = fmt.Sprintf("%s-%s-%s", binding.UID, c.wdsName, uidToPropagate)
 	} else {
-		// wrapped object name is (Binding.GetName()-WdsName-numShard).
+		// wrapped object name is (Binding.GetName()-WdsName-hash-of-batch-contents).
 		// pay attention - we cannot use the Binding object name, cause we might have duplicate names coming from different WDS spaces.
 		// we add WdsName to the object name to assure name uniqueness,
 		// in order to easily get the origin Binding object name and wds, we add it as an annotations.
-		wrapperName = fmt.Sprintf("%s-%s-%d", binding.GetName(), c.wdsName, numShard)
+		// The hash (rather than a shard ordinal) makes the name a function of the batch's contents, so that
+		// adding, removing, or recreating an object in the WDS does not silently renumber every other shard,
+		// and a recreated object gets a wrapped object of its own instead of sharing the old one's name.
+		wrapperName = fmt.Sprintf("%s-%s-%s", binding.GetName(), c.wdsName, shardNameHash(batchIdentities))
 	}
 	wrappedObject.SetName(wrapperName)
 	setLabel(wrappedObject, originOwnerReferenceLabel, binding.GetName())
@@ -913,9 +936,9 @@ func (c *genericTransportController) wrap(wrapeesToPropagate []WrapeeWithUID, ki
 	gloss := transport.Gloss{}
 	maxSize := c.MaxSizeWrapped
 	maxCount := c.MaxNumWrapped
-	numShard := 0
 	var batchSize int = 0
 	var batchCount int = 0
+	var batchIdentities []string
 	for _, wrapee := range wrapeesToPropagate {
 		bytes, err := wrapee.Object.MarshalJSON()
 		if err != nil {
@@ -926,25 +949,26 @@ func (c *genericTransportController) wrap(wrapeesToPropagate []WrapeeWithUID, ki
 			return nil, fmt.Errorf("failed to wrap object that is larger than max size")
 		}
 		if (objSize+batchSize >= maxSize) || (batchCount+1 > maxCount) {
-			wrappedObject, err := c.wrapBatch(batchToPropagate, uidToPropagate, kindToResource, binding, numShard)
+			wrappedObject, err := c.wrapBatch(batchToPropagate, batchIdentities, uidToPropagate, kindToResource, binding)
 			if err != nil {
 				return nil, err
 			}
-			numShard += 1
 			transportTasks = append(transportTasks, transportTask{wrappedObject, gloss})
 			batchToPropagate = nil
+			batchIdentities = nil
 			gloss = transport.Gloss{}
 			batchSize = 0
 			batchCount = 0
 		}
 		batchToPropagate = append(batchToPropagate, wrapee.Wrapee)
+		batchIdentities = append(batchIdentities, wrapee.UID+"|"+wrapee.GetID().String())
 		uidToPropagate = wrapee.UID
 		gloss.Insert(wrapee.GetID())
 		batchSize += objSize
 		batchCount += 1
 	}
 	if batchToPropagate != nil {
-		wrappedObject, err := c.wrapBatch(batchToPropagate, uidToPropagate, kindToResource, binding, numShard)
+		wrappedObject, err := c.wrapBatch(batchToPropagate, batchIdentities, uidToPropagate, kindToResource, binding)
 		if err != nil {
 			return nil, err
 		}
@@ -1055,6 +1079,60 @@ func (c *genericTransportController) customizeForDestination(object *unstructure
 	return object, nil, false
 }
 
+// waitForDeletionCompletion polls until the named wrapped object is gone from the ITS.
+// Waiting, rather than just issuing the deletion, is what makes the ordering below effective:
+// a wrapped object disappears from the ITS only after it has been deleted from there, and an
+// edge's work agent deletes the objects of a ManifestWork only when the ManifestWork is gone.
+func (c *genericTransportController) waitForDeletionCompletion(ctx context.Context, namespace, objectName string) error {
+	logger := klog.FromContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, deletionCompletionTimeout)
+	defer cancel()
+	err := wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, deletionCompletionTimeout, true, func(ctx context.Context) (bool, error) {
+		_, err := c.transportClient.Resource(c.wrappedObjectGVR).Namespace(namespace).Get(ctx, objectName, metav1.GetOptions{})
+		if errors.IsNotFound(err) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return false, nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to confirm deletion of wrapped object '%s' in destination WEC mailbox namespace '%s' - %w", objectName, namespace, err)
+	}
+	logger.V(2).Info("Deletion of wrapped object confirmed", "wrappedObjectName", objectName, "destination", namespace)
+	return nil
+}
+
+// deleteStaleWrappedObjects deletes every wrapped object in currentWrappedObjectList that is
+// not in the desired set for its destination, waits for each deletion to complete, and drops
+// the deleted entries from currentWrappedObjectList. It runs before any create/update so that a
+// replacement never coexists with its predecessor in the ITS: while both are there an edge's work
+// agent can apply the new one first, which writes the new spec into the old object (an in-place
+// update) instead of replacing it with a new object. That is the failure reported in issue #4063,
+// where a recreate in the WDS reached the edges as an update.
+func (c *genericTransportController) deleteStaleWrappedObjects(ctx context.Context, currentWrappedObjectList *unstructured.UnstructuredList, destToDesiredNames map[string]sets.Set[string]) error {
+	if currentWrappedObjectList == nil {
+		return nil
+	}
+	kept := make([]unstructured.Unstructured, 0, len(currentWrappedObjectList.Items))
+	for _, wrappedObject := range currentWrappedObjectList.Items {
+		desiredNames, have := destToDesiredNames[wrappedObject.GetNamespace()]
+		if have && desiredNames.Has(wrappedObject.GetName()) {
+			kept = append(kept, wrappedObject)
+			continue
+		}
+		if err := c.deleteWrappedObject(ctx, wrappedObject.GetNamespace(), wrappedObject.GetName()); err != nil {
+			return fmt.Errorf("failed to delete stale wrapped object '%s' in destination WEC mailbox namespace '%s' - %w", wrappedObject.GetName(), wrappedObject.GetNamespace(), err)
+		}
+		if err := c.waitForDeletionCompletion(ctx, wrappedObject.GetNamespace(), wrappedObject.GetName()); err != nil {
+			return err
+		}
+	}
+	currentWrappedObjectList.Items = kept
+	return nil
+}
+
 func (c *genericTransportController) propagateWrappedObjectToClusters(ctx context.Context,
 	destToDesiredWrappedObjects func(v1alpha1.Destination) ([]transportTask, bool),
 	kindToResource func(schema.GroupKind) (string, bool),
@@ -1068,6 +1146,25 @@ func (c *genericTransportController) propagateWrappedObjectToClusters(ctx contex
 	}
 	logger := klog.FromContext(ctx)
 	logger.V(5).Info("In propagateWrappedObjectToClusters", "destinations", destinations)
+
+	// Delete the wrapped objects that are no longer desired before creating or updating the
+	// desired ones, so that a replacement is never applied before its predecessor is gone.
+	destToDesiredNames := map[string]sets.Set[string]{}
+	for _, destination := range destinations {
+		tasks, ok := destToDesiredWrappedObjects(destination)
+		if !ok {
+			destToDesiredNames[destination.ClusterId] = nil
+			continue
+		}
+		names := sets.New[string]()
+		for _, task := range tasks {
+			names.Insert(task.ObjU.GetName())
+		}
+		destToDesiredNames[destination.ClusterId] = names
+	}
+	if err := c.deleteStaleWrappedObjects(ctx, currentWrappedObjectList, destToDesiredNames); err != nil {
+		return err
+	}
 
 	for _, destination := range destinations {
 		tasks, _ := destToDesiredWrappedObjects(destination)
