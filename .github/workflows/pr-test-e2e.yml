@@ -79,8 +79,8 @@ jobs:
           TEST_FLAGS: ${{ github.event.inputs.testFlags }}
         run: |
           # Validate testFlags input - only allow safe values
-          if [[ "$TEST_FLAGS" != "" && "$TEST_FLAGS" != "--released" ]]; then
-            echo "Error: Invalid testFlags value. Only empty string or '--released' are allowed."
+          if [[ "$TEST_FLAGS" != "" && "$TEST_FLAGS" != "--released" && "$TEST_FLAGS" != "--env host_its" ]]; then
+            echo "Error: Invalid testFlags value. Only empty string, '--released', or '--env host_its' are allowed."
             exit 1
           fi
           cd test/e2e/ginkgo
@@ -286,8 +286,8 @@ jobs:
           TEST_FLAGS: ${{ github.event.inputs.testFlags }}
         run: |
           # Validate testFlags input - only allow safe values
-          if [[ "$TEST_FLAGS" != "" && "$TEST_FLAGS" != "--released" ]]; then
-            echo "Error: Invalid testFlags value. Only empty string or '--released' are allowed."
+          if [[ "$TEST_FLAGS" != "" && "$TEST_FLAGS" != "--released" && "$TEST_FLAGS" != "--env host_its" ]]; then
+            echo "Error: Invalid testFlags value. Only empty string, '--released', or '--env host_its' are allowed."
             exit 1
           fi
           cd test/e2e/
@@ -432,3 +432,33 @@ jobs:
               echo "$STRING_DATA_BLOCK" | jq '{"stringData": map_values("<redacted>")}' | yq -P
             fi
           done
+  host-its-test:
+    name: Host-type ITS test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.12
+          cache: true
+      - name: Install kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        id: install
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+      - name: Install dependencies
+        run: |
+          bash <(curl -L https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.0.0/install.sh) 1.0.0
+          wget https://github.com/kubestellar/kubeflex/releases/download/v0.9.8/kubeflex_0.9.8_linux_amd64.tar.gz
+          tar -xvf kubeflex_0.9.8_linux_amd64.tar.gz bin/kflex
+          mv bin/kflex /usr/local/bin
+          rm -fr bin kubeflex_0.9.8_linux_amd64.tar.gz
+      - name: Run host-its test
+        env:
+          TEST_FLAGS: --env host_its
+        run: |
+          if [[ "$TEST_FLAGS" != "--env host_its" ]]; then
+            echo "Error: Invalid testFlags value."
+            exit 1
+          fi
+          cd test/e2e
+          KFLEX_DISABLE_CHATTY=true ./run-test.sh $TEST_FLAGS

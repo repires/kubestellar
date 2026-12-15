@@ -21,6 +21,7 @@ KUBESTELLAR_CONTROLLER_MANAGER_VERBOSITY=5
 TRANSPORT_CONTROLLER_VERBOSITY=5
 CLUSTER_SOURCE=kind
 HOSTING_CONTEXT=kind-kubeflex
+ENV_TYPE=kind
 
 while [ $# != 0 ]; do
     case "$1" in
@@ -51,10 +52,11 @@ while [ $# != 0 ]; do
             exit 1
           fi
           case "$2" in
-            (kind) CLUSTER_SOURCE=kind;     HOSTING_CONTEXT=kind-kubeflex;;
-            (ocp)  CLUSTER_SOURCE=existing; HOSTING_CONTEXT=kscore;;
-            (*) echo "--env must be given 'kind' or 'ocp'" >&2
-                exit 1;;
+            (kind) CLUSTER_SOURCE=kind;     HOSTING_CONTEXT=kind-kubeflex; ENV_TYPE=kind;;
+            (ocp)  CLUSTER_SOURCE=existing; HOSTING_CONTEXT=kscore;      ENV_TYPE=ocp;;
+            (host_its) CLUSTER_SOURCE=kind; HOSTING_CONTEXT=kind-kubeflex; ENV_TYPE=host_its;;
+        (*) echo "--env must be given 'kind', 'ocp' or 'host_its'" >&2
+            exit 1;;
           esac
           shift;;
         (*) echo "$0: unrecognized argument/flag '$1'" >&2
@@ -89,8 +91,16 @@ source "$COMMON_SRCS/setup-shell.sh"
 :
 case "$CLUSTER_SOURCE" in
     (kind)
-        ${SRC_DIR}/../../../scripts/create-kind-cluster-with-SSL-passthrough.sh --name kubeflex
-        : Kubeflex kind cluster created.
+        if [[ "$ENV_TYPE" == host_its ]]
+        then
+            ${SRC_DIR}/../../../scripts/create-kind-cluster-with-SSL-passthrough.sh --name its-host
+            kubectl config rename-context kind-its-host host-its
+            HOSTING_CONTEXT=host-its
+            : Host-type ITS kind cluster created.
+        else
+            ${SRC_DIR}/../../../scripts/create-kind-cluster-with-SSL-passthrough.sh --name kubeflex
+            : Kubeflex kind cluster created.
+        fi
         ;;
     (existing)
         kubectl config use-context "$HOSTING_CONTEXT"
