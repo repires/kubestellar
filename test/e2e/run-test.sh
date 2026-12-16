@@ -60,8 +60,8 @@ while [ $# != 0 ]; do
 done
 
 case "$env" in
-    (kind|ocp) ;;
-    (*) echo "$0: --env must be 'kind' or 'ocp'" >&2
+    (kind|ocp|host_its) ;;
+    (*) echo "$0: --env must be 'kind' or 'ocp' or 'host_its'" >&2
         exit 1;;
 esac
 
