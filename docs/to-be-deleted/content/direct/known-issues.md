@@ -27,3 +27,9 @@ This can arise when using `kind` inside a virtual machine (e.g., when using Dock
 ## Insufficient CPU for your clusters
 
 This can happen when you are using a docker-in-docker technique. The symptom is that setup stops making progress at some point. See [Insufficient CPU for your clusters](knownissue-cpu-insufficient-for-its1.md)
+
+## Webhook configurations on a WDS are not enforced
+
+A WDS apiserver does not run the `ValidatingAdmissionWebhook` or `MutatingAdmissionWebhook` admission plugins. A `MutatingWebhookConfiguration` or `ValidatingWebhookConfiguration` that you create on a WDS does not call your webhook. The webhook backend Pod also cannot run on a WDS, because a WDS does not execute workloads. Objects that the configuration covers are accepted without webhook processing.
+
+The core Helm chart disables these two admission plugins on the apiserver of a `k8s` type WDS. See https://github.com/kubestellar/kubestellar/issues/4071.

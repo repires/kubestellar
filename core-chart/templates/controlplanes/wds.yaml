@@ -16,6 +16,9 @@ spec:
       vars:
         WDSSecretName: admin-kubeconfig
         WDSSecretKey: kubeconfig-incluster
+{{- if eq (.type | default "k8s") "k8s" }}
+    - hookName: wds-apiserver-webhook-disable
+{{- end }}
   globalVars:
     ControlPlaneName: {{ .name }}
     ITSName: '{{ .ITSName }}'

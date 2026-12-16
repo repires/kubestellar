@@ -63,4 +63,6 @@ The following two Pods run the KubeStellar controllers for a WDS.
 
 These controllers are managed as `Deployment` objects in the KubeFlex hosting cluster. These `Deployment` objects are created by the setup procedures discussed above.
 
+A `k8s` type WDS apiserver runs with the `ValidatingAdmissionWebhook` and `MutatingAdmissionWebhook` admission plugins disabled. Webhook configuration objects created on such a WDS are stored but not enforced, because a WDS does not execute workloads for the webhook backend to receive requests. See [Some known problems](known-issues.md).
+
 

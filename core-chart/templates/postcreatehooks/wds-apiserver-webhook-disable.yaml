@@ -1,0 +1,21 @@
+{{- if .Values.InstallPCHs }}
+apiVersion: tenancy.kflex.kubestellar.org/v1alpha1
+kind: PostCreateHook
+metadata:
+  name: wds-apiserver-webhook-disable
+  labels:
+    kflex.kubestellar.io/cptype: wds
+spec:
+  templates:
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: kube-apiserver
+    spec:
+      template:
+        spec:
+          containers:
+          - name: kube-apiserver
+            args:
+            - --disable-admission-plugins=ValidatingAdmissionWebhook,MutatingAdmissionWebhook
+{{- end }}
