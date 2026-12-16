@@ -28,6 +28,7 @@ const (
 	TypeSynced ConditionType = "Synced"
 	// TypeStatusCollectorsAvailable indicates whether all required statuscollectors of the bindingpolicy are available.
 	TypeStatusCollectorsAvailable ConditionType = "StatusCollectorsAvailable"
+	TypePropagationStatus ConditionType = "PropagationStatus"
 )
 
 type ConditionReason string
@@ -196,4 +197,12 @@ func ConditionReconcileError(err error) BindingPolicyCondition {
 		Reason:             ReasonReconcileError,
 		Message:            err.Error(),
 	}
+}
+	func ConditionPropagationStatus(conditionStatus corev1.ConditionStatus) BindingPolicyCondition {
+	return BindingPolicyCondition{
+		Type:               TypePropagationStatus,
+		Status:             conditionStatus,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonAvailable,
+		}
 }
